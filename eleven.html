@@ -1,197 +1,248 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ml">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Upload</title>
+  <title>മലയാളം ലൈവ് ട്രാൻസ്ക്രിപ്ഷൻ</title>
   <style>
-    * {
-      box-sizing: border-box;
-    }
-
+    * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
       display: grid;
       place-items: center;
-      background:
-        radial-gradient(circle at top left, rgba(180, 83, 9, 0.22), transparent 32%),
-        radial-gradient(circle at bottom right, rgba(124, 45, 18, 0.16), transparent 28%),
-        linear-gradient(135deg, #f8f1e7 0%, #f0e3cf 100%);
+      padding: 22px;
+      color: #18332f;
+      background: radial-gradient(ellipse at 15% 10%, #f3d9a7 0, transparent 35%), linear-gradient(145deg, #f6f0df, #d9e8dd);
       font-family: Georgia, "Noto Serif Malayalam", serif;
-      padding: 24px;
     }
-
-    .wrap {
-      width: min(520px, 100%);
-      display: grid;
-      gap: 16px;
-      justify-items: center;
+    .wrap { width: min(650px, 100%); display: grid; gap: 14px; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    button {
+      min-height: 58px; border: 0; border-radius: 18px; padding: 12px 18px;
+      color: white; background: #176b59; font: 700 1rem Georgia, "Noto Serif Malayalam", serif;
+      cursor: pointer; box-shadow: 0 8px 20px #194d3c22;
     }
-
+    button.secondary { background: #a84d25; }
+    button:disabled { opacity: .65; cursor: wait; }
+    #fileInput {
+      position: fixed;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
     .drop-zone {
-      width: 100%;
-      min-height: 220px;
-      display: grid;
-      place-items: center;
-      padding: 24px;
-      border: 2px dashed rgba(124, 45, 18, 0.35);
-      border-radius: 28px;
-      background: rgba(255, 250, 242, 0.72);
-      color: #7c2d12;
-      text-align: center;
-      transition: transform 0.2s ease, background 0.2s ease, border-color 0.2s ease;
-      cursor: pointer;
+      min-height: 112px; display: grid; place-items: center; padding: 18px;
+      border: 2px dashed #548575; border-radius: 20px; background: #ffffff8c;
+      color: #31554a; text-align: center; cursor: pointer;
     }
-
-    .drop-zone.dragover {
-      transform: scale(1.01);
-      background: rgba(255, 250, 242, 0.92);
-      border-color: #b45309;
+    .drop-zone.dragover { background: #fff; border-color: #176b59; }
+    #status { min-height: 28px; color: #49645b; text-align: center; }
+    .transcript {
+      min-height: 180px; max-height: 55vh; overflow: auto; padding: 22px;
+      border-radius: 20px; background: #fffdf7e8; box-shadow: 0 12px 32px #18332f14;
+      font-size: 1.22rem; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere;
     }
-
-    .button {
-      appearance: none;
-      border: none;
-      border-radius: 999px;
-      background: linear-gradient(135deg, #b45309 0%, #7c2d12 100%);
-      color: #fff;
-      padding: 14px 28px;
-      font-size: 1rem;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    .button:disabled {
-      opacity: 0.7;
-      cursor: wait;
-    }
-
-    input[type="file"] {
-      display: none;
-    }
+    #partial { color: #71827a; }
+    @media (max-width: 480px) { .actions { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
   <main class="wrap">
-    <div id="dropZone" class="drop-zone">
-      <button id="pickFileButton" class="button" type="button">Upload / Drag & Drop</button>
+    <div class="actions">
+      <button id="liveButton" type="button">ലൈവ് ട്രാൻസ്ക്രൈബ് ചെയ്യുക</button>
+      <button id="pickFileButton" class="secondary" type="button">ഫയൽ അപ്‌ലോഡ് ചെയ്യുക</button>
     </div>
-    <input id="fileInput" type="file" accept=".m4a,.mp3,.wav,.aac,.ogg,.flac,.mp4,.mov,audio/*,video/*" />
+    <div id="dropZone" class="drop-zone">ഫയൽ ഇവിടെ വലിച്ചിടുക</div>
+    <input id="fileInput" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.flac,.mp4,.mov,video/*" />
+    <div id="status" role="status" aria-live="polite"></div>
+    <section class="transcript" aria-live="polite" aria-label="ട്രാൻസ്ക്രിപ്റ്റ്"><span id="committed"></span><span id="partial"></span></section>
   </main>
 
   <script>
-    const API_KEY = "sk_d13ae21fdea0b9fa4e854639f9dfe4bbdad1fbb33f5bb132";
     const ENDPOINT = "https://api.elevenlabs.io/v1/speech-to-text";
     const MODEL_ID = "scribe_v2";
     const LANGUAGE_CODE = "mal";
-
+    const liveButton = document.getElementById("liveButton");
     const pickFileButton = document.getElementById("pickFileButton");
     const fileInput = document.getElementById("fileInput");
     const dropZone = document.getElementById("dropZone");
+    const status = document.getElementById("status");
+    const committed = document.getElementById("committed");
+    const partial = document.getElementById("partial");
+    let socket;
+    let mediaStream;
+    let audioContext;
+    let processor;
+    let source;
 
-    function escapeHtml(text) {
-      return text.replace(/[&<>]/g, (char) => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;"
-      }[char]));
+    async function getToken(type) {
+      const response = await fetch(`/scribe-token?type=${encodeURIComponent(type)}`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "ടോക്കൺ ലഭിച്ചില്ല. സെർവർ പരിശോധിക്കുക.");
+      return data.token;
     }
 
     function normalizeFile(file) {
       const name = (file.name || "").toLowerCase();
-      const type = file.type || "";
-
-      if (type) {
-        return file;
+      let type = file.type;
+      if (!type || type === "application/octet-stream") {
+        if (name.endsWith(".m4a")) type = "audio/mp4";
+        else if (name.endsWith(".mp3")) type = "audio/mpeg";
+        else if (name.endsWith(".wav")) type = "audio/wav";
+        else if (name.endsWith(".aac")) type = "audio/aac";
+        else if (name.endsWith(".ogg")) type = "audio/ogg";
       }
+      return type && type !== file.type ? new File([file], file.name, { type, lastModified: file.lastModified }) : file;
+    }
 
-      if (name.endsWith(".m4a")) {
-        return new File([file], file.name, { type: "audio/mp4" });
+    function errorMessage(data, fallback) {
+      const detail = data.detail;
+      if (typeof detail === "string") return detail;
+      if (detail && typeof detail.message === "string") return detail.message;
+      if (detail && typeof detail === "object") return Object.values(detail).flat().join(" ");
+      return data.message || fallback;
+    }
+
+    function pcmToBase64(floatData) {
+      const pcm = new Int16Array(floatData.length);
+      for (let i = 0; i < floatData.length; i++) {
+        const sample = Math.max(-1, Math.min(1, floatData[i]));
+        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
       }
+      const bytes = new Uint8Array(pcm.buffer);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary);
+    }
 
-      if (name.endsWith(".mp3")) {
-        return new File([file], file.name, { type: "audio/mpeg" });
+    function resampleTo16k(input, inputRate) {
+      if (inputRate === 16000) return input;
+      const ratio = inputRate / 16000;
+      const output = new Float32Array(Math.floor(input.length / ratio));
+      for (let i = 0; i < output.length; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(Math.floor((i + 1) * ratio), input.length);
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += input[j];
+        output[i] = sum / Math.max(1, end - start);
       }
+      return output;
+    }
 
-      if (name.endsWith(".wav")) {
-        return new File([file], file.name, { type: "audio/wav" });
+    async function stopLive() {
+      if (processor) processor.disconnect();
+      if (source) source.disconnect();
+      if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
+      if (audioContext && audioContext.state !== "closed") await audioContext.close();
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+      processor = source = mediaStream = audioContext = socket = null;
+      liveButton.textContent = "ലൈവ് ട്രാൻസ്ക്രൈബ് ചെയ്യുക";
+      liveButton.classList.remove("secondary");
+      liveButton.disabled = false;
+    }
+
+    async function startLive() {
+      liveButton.disabled = true;
+      status.textContent = "മൈക്രോഫോൺ കണക്റ്റ് ചെയ്യുന്നു...";
+      committed.textContent = "";
+      partial.textContent = "";
+      try {
+        const token = await getToken("realtime_scribe");
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+        audioContext = new AudioContext();
+        source = audioContext.createMediaStreamSource(mediaStream);
+        processor = audioContext.createScriptProcessor(4096, 1, 1);
+        const params = new URLSearchParams({
+          model_id: "scribe_v2_realtime",
+          token,
+          audio_format: "pcm_16000",
+          language_code: LANGUAGE_CODE,
+          commit_strategy: "vad"
+        });
+        socket = new WebSocket(`wss://api.elevenlabs.io/v1/speech-to-text/realtime?${params}`);
+        socket.onopen = () => {
+          source.connect(processor);
+          processor.connect(audioContext.destination);
+          liveButton.disabled = false;
+          liveButton.textContent = "லைவை நிறுத்து";
+          liveButton.classList.add("secondary");
+          status.textContent = "കേൾക്കുന്നു... കോളിന്റെ ശബ്ദം സ്പീക്കറിൽ വെക്കുക.";
+        };
+        socket.onmessage = (event) => {
+          let data;
+          try { data = JSON.parse(event.data); } catch { return; }
+          if (data.message_type === "partial_transcript") partial.textContent = data.text ? ` ${data.text}` : "";
+          if (data.message_type === "committed_transcript") {
+            committed.textContent += `${committed.textContent ? "\n" : ""}${data.text || ""}`;
+            partial.textContent = "";
+          }
+          if (data.message_type === "error") status.textContent = data.error || "ട്രാൻസ്ക്രിപ്ഷൻ പിശക്.";
+        };
+        socket.onerror = () => { status.textContent = "കണക്ഷൻ പിശക്. സെർവറും ഇന്റർനെറ്റും പരിശോധിക്കുക."; };
+        socket.onclose = () => {
+          if (mediaStream) stopLive();
+          if (status.textContent === "കേൾക്കുന്നു... കോളിന്റെ ശബ്ദം സ്പീക്കറിൽ വെക്കുക.") status.textContent = "ലൈവ് ട്രാൻസ്ക്രിപ്ഷൻ നിർത്തി.";
+        };
+        processor.onaudioprocess = (event) => {
+          if (!socket || socket.readyState !== WebSocket.OPEN) return;
+          const audio = resampleTo16k(event.inputBuffer.getChannelData(0), audioContext.sampleRate);
+          socket.send(JSON.stringify({ message_type: "input_audio_chunk", audio_base_64: pcmToBase64(audio) }));
+        };
+      } catch (error) {
+        await stopLive();
+        status.textContent = error.name === "NotAllowedError" ? "മൈക്രോഫോൺ അനുമതി അനുവദിക്കുക." : error.message;
       }
-
-      return file;
     }
 
     async function transcribeFile(file) {
-      if (!file) {
-        return;
-      }
-
-      const normalizedFile = normalizeFile(file);
-
+      if (!file) return;
       pickFileButton.disabled = true;
-      pickFileButton.textContent = "Uploading...";
-
-      const formData = new FormData();
-      formData.append("file", normalizedFile, normalizedFile.name);
-      formData.append("model_id", MODEL_ID);
-      formData.append("language_code", LANGUAGE_CODE);
-
+      status.textContent = `${file.name} തിരഞ്ഞെടുത്തു. അപ്‌ലോഡ് ചെയ്യുന്നു...`;
+      committed.textContent = "";
+      partial.textContent = "";
       try {
-        const response = await fetch(ENDPOINT, {
-          method: "POST",
-          headers: {
-            "xi-api-key": API_KEY
-          },
-          body: formData
-        });
-
+        const token = await getToken("batch_scribe");
+        const formData = new FormData();
+        const uploadFile = normalizeFile(file);
+        formData.append("file", uploadFile, uploadFile.name);
+        formData.append("model_id", MODEL_ID);
+        formData.append("language_code", LANGUAGE_CODE);
+        const response = await fetch(`${ENDPOINT}?token=${encodeURIComponent(token)}`, { method: "POST", body: formData });
         const data = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-          throw new Error(data.detail?.message || data.detail || data.message || "Transcription failed.");
-        }
-
-        const text = data.text?.trim();
-
-        if (!text) {
-          throw new Error("Transcript not found.");
-        }
-
-        document.body.innerHTML = `<pre style="margin:0;padding:24px;white-space:pre-wrap;word-break:break-word;font:18px/1.8 Georgia, 'Noto Serif Malayalam', serif;background:#fffaf2;color:#1f2937;min-height:100vh;">${escapeHtml(text)}</pre>`;
+        if (!response.ok) throw new Error(errorMessage(data, "ട്രാൻസ്ക്രിപ്ഷൻ പരാജയപ്പെട്ടു."));
+        committed.textContent = data.text || "ട്രാൻസ്ക്രിപ്റ്റ് ലഭിച്ചില്ല.";
+        status.textContent = "പൂർത്തിയായി.";
       } catch (error) {
+        status.textContent = error.message;
+      } finally {
         pickFileButton.disabled = false;
-        pickFileButton.textContent = "Upload";
-        alert(error.message);
+        fileInput.value = "";
       }
     }
 
-    pickFileButton.addEventListener("click", () => fileInput.click());
-
-    fileInput.addEventListener("change", (event) => {
-      const file = event.target.files && event.target.files[0];
-      transcribeFile(file);
+    liveButton.addEventListener("click", () => {
+      if (mediaStream) stopLive();
+      else startLive();
     });
-
-    dropZone.addEventListener("click", () => fileInput.click());
-
-    dropZone.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      dropZone.classList.add("dragover");
+    pickFileButton.addEventListener("click", () => {
+      fileInput.value = "";
+      fileInput.click();
     });
-
-    dropZone.addEventListener("dragleave", () => {
-      dropZone.classList.remove("dragover");
+    fileInput.addEventListener("change", (event) => transcribeFile(event.target.files?.[0]));
+    dropZone.addEventListener("click", () => {
+      fileInput.value = "";
+      fileInput.click();
     });
-
+    dropZone.addEventListener("dragover", (event) => { event.preventDefault(); dropZone.classList.add("dragover"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
     dropZone.addEventListener("drop", (event) => {
       event.preventDefault();
       dropZone.classList.remove("dragover");
-      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-      transcribeFile(file);
-    });
-
-    window.addEventListener("load", () => {
-      setTimeout(() => fileInput.click(), 250);
+      transcribeFile(event.dataTransfer.files?.[0]);
     });
   </script>
 </body>
