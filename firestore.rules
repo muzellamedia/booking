@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isWorkspaceOwner() {
+      return request.auth != null
+        && request.auth.token.email == 'muzellamedia@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    match /users/{userId}/{document=**} {
+      allow read, write: if isWorkspaceOwner() && request.auth.uid == userId;
+    }
+
+    // Booking records contain customer names. Customers can only read their own.
+    match /publicBookings/{bookingId} {
+      allow get: if isWorkspaceOwner()
+        || (request.auth != null
+          && (!exists(/databases/$(database)/documents/publicBookings/$(bookingId))
+            || resource.data.uid == request.auth.uid));
+      allow list: if isWorkspaceOwner();
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll(['name', 'date', 'seatId', 'uid', 'amount', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['name', 'date', 'seatId', 'uid', 'amount', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.seatId in ['1', '2', '3', '4', '5', '6', '7', '8']
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.amount == 100
+        && request.resource.data.createdAt is timestamp
+        && existsAfter(/databases/$(database)/documents/seatAvailability/$(request.resource.data.date)/seats/$(request.resource.data.seatId))
+        && getAfter(/databases/$(database)/documents/seatAvailability/$(request.resource.data.date)/seats/$(request.resource.data.seatId)).data.bookingId == bookingId
+        && getAfter(/databases/$(database)/documents/seatAvailability/$(request.resource.data.date)/seats/$(request.resource.data.seatId)).data.uid == request.auth.uid;
+      allow update, delete: if isWorkspaceOwner();
+    }
+
+    // Seat slot documents contain no customer names and determine availability.
+    match /seatAvailability/{date}/seats/{seatId} {
+      allow get, list: if request.auth != null;
+      allow create: if request.auth != null
+        && seatId in ['1', '2', '3', '4', '5', '6', '7', '8']
+        && request.resource.data.keys().hasAll(['bookingId', 'uid', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['bookingId', 'uid', 'createdAt'])
+        && request.resource.data.bookingId is string
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt is timestamp
+        && existsAfter(/databases/$(database)/documents/publicBookings/$(request.resource.data.bookingId))
+        && getAfter(/databases/$(database)/documents/publicBookings/$(request.resource.data.bookingId)).data.date == date
+        && getAfter(/databases/$(database)/documents/publicBookings/$(request.resource.data.bookingId)).data.seatId == seatId
+        && getAfter(/databases/$(database)/documents/publicBookings/$(request.resource.data.bookingId)).data.uid == request.auth.uid;
+      allow update, delete: if isWorkspaceOwner();
+    }
+  }
+}
